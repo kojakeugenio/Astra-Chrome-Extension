@@ -1,6 +1,7 @@
 /**
  * FB Toolkit bridge (ISOLATED world)
- * Forwards safe events from MAIN world scripts to extension runtime.
+ * Synchronizes settings immediately at document_start to eliminate race conditions,
+ * and forwards safe events between MAIN world scripts and the extension runtime.
  */
 (function () {
   'use strict';
@@ -10,11 +11,37 @@
   }
   window.__fb_toolkit_bridge_loaded = true;
 
-  // Expose extension icon URL to MAIN world scripts
-  const script = document.createElement('script');
-  script.textContent = `window.__fb_toolkit_icon_url = "${chrome.runtime.getURL('icons/icon48.png')}";`;
-  (document.head || document.documentElement).appendChild(script);
-  script.remove();
+  const CACHE_KEY = '__fb_toolkit_settings_cache';
+
+  function pushSettingsToMainWorld(settings) {
+    if (!settings) return;
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(settings));
+    } catch (e) {
+      // Ignore storage quota or private mode restrictions
+    }
+    window.postMessage({
+      __fbToolkit: true,
+      type: 'SYNC_SETTINGS',
+      settings
+    }, '*');
+  }
+
+  // Hydrate MAIN world immediately on startup and whenever extension settings change
+  chrome.storage.local.get('fb_toolkit', (data) => {
+    if (data?.fb_toolkit) {
+      pushSettingsToMainWorld(data.fb_toolkit);
+    }
+  });
+
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local' && changes.fb_toolkit?.newValue) {
+      pushSettingsToMainWorld(changes.fb_toolkit.newValue);
+    }
+  });
+
+  // Expose extension icon URL safely via DOM attribute (CSP-safe, no inline script)
+  document.documentElement.dataset.fbToolkitIconUrl = chrome.runtime.getURL('icons/icon48.png');
 
   window.addEventListener('message', (event) => {
     if (event.source !== window) {
@@ -34,7 +61,6 @@
     }
 
     if (data.type === 'UPDATE_SETTING') {
-      // Get current settings, update the specified path, and save
       chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (settings) => {
         if (!settings) return;
 
@@ -51,8 +77,7 @@
     }
   });
 
-  // Listen for messages from the popup (via chrome.tabs.sendMessage)
-  // and forward to MAIN world via window.postMessage
+  // Forward popup commands to MAIN world
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'PIN_IMAGES' && Array.isArray(message.urls)) {
       window.postMessage({

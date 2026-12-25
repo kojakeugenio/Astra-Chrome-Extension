@@ -1,21 +1,50 @@
 /**
- * FB Toolkit — Proxy Injection Script
+ * FB Toolkit — Proxy Injection Script (Upgraded)
  * Injected into the MAIN world at document_start.
- * Hooks into Facebook's internal module system (__d) to intercept and modify
- * module behavior for privacy features (unseen, typing, stories).
+ * Uses synchronous settings hydration, export wrapping, targeted WMI/LS hooks,
+ * behavioral signature matching, and fetch fallbacks for resilient privacy protection.
  */
 (function () {
     'use strict';
 
-    // Prevent double-injection
     if (window.__fb_toolkit_proxy_loaded) return;
     window.__fb_toolkit_proxy_loaded = true;
 
-    // ── Obfuscated string decoder ─────────────────────────────────────────────
-    // FB module names are sometimes readable and sometimes obfuscated
-    // (reverse string + charCode-1). Decode only when needed.
+    // ── 1. Synchronous Settings Hydration (Eliminates document_start race) ────
+    const CACHE_KEY = '__fb_toolkit_settings_cache';
+    if (!window.fb_toolkit) {
+        try {
+            const cached = localStorage.getItem(CACHE_KEY);
+            if (cached) {
+                window.fb_toolkit = JSON.parse(cached);
+            }
+        } catch (e) {
+            // Ignore storage errors
+        }
+    }
+
+    if (!window.__fb_toolkit_icon_url && document.documentElement?.dataset?.fbToolkitIconUrl) {
+        window.__fb_toolkit_icon_url = document.documentElement.dataset.fbToolkitIconUrl;
+    }
+
+    window.addEventListener('message', (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (data?.__fbToolkit === true && data.type === 'SYNC_SETTINGS' && data.settings) {
+            window.fb_toolkit = data.settings;
+        }
+    });
+
+    function isPrivacyEnabled(flag) {
+        return Boolean(window?.fb_toolkit?.unseen?.[flag]?.enable);
+    }
+
+    // ── 2. Obfuscated String Decoder ──────────────────────────────────────────
     function looksLikeReadableModuleName(name) {
         const readablePatterns = [
+            /^Wmi/,
+            /^MW/,
+            /^LS/,
             /^Comet/,
             /^Base/,
             /^Relay/,
@@ -77,7 +106,7 @@
         return decoded.split('|')[0];
     }
 
-    // ── Function cache for dynamic function creation ──────────────────────────
+    // ── 3. Function & Export Wrapping Utilities ───────────────────────────────
     window.__fnCache = window.__fnCache || {};
     const commentRegex = /(\/\/.*$)|(\/\*[\s\S]*?\*\/)/gm;
     const argsRegex = /([^\s,]+)/g;
@@ -97,8 +126,8 @@
         return window.__fnCache[id];
     }
 
-    // ── Copy function properties (preserving internal FB metadata) ────────────
     function wrapFunction(original, replacement) {
+        if (original.__fbToolkitWrapped) return original;
         const props = Object.getOwnPropertyNames(original);
         const wrapped = function (...args) { return replacement.apply(this, args); };
         props.forEach(p => {
@@ -108,17 +137,25 @@
                 });
             }
         });
+        Object.defineProperty(wrapped, '__fbToolkitWrapped', { value: true });
         return wrapped;
     }
 
-    // ── Module System Hooks ───────────────────────────────────────────────────
-    const moduleStringReplacements = {};  // moduleName → [{replacement, options}]
-    const moduleExportListeners = {};     // moduleName → [callback]
-    const processedModules = [];
+    function wrapModuleExport(fnArgs, wrapperFactory) {
+        if (!fnArgs[4]?.exports) return;
+        const exp = fnArgs[4].exports;
+        if (typeof exp.default === 'function') {
+            exp.default = wrapperFactory(exp.default);
+        } else if (typeof exp === 'function') {
+            fnArgs[4].exports = wrapperFactory(exp);
+        }
+    }
 
-    /**
-     * Register a string replacement for a module's source code.
-     */
+    // ── 4. Module System Hooks ────────────────────────────────────────────────
+    const moduleStringReplacements = {};
+    const moduleExportListeners = {};
+    const processedModules = new Set();
+
     function registerStringReplacement(encodedName, replacementFn, options) {
         const opts = Object.assign({ order: 10, skipOthers: false }, options);
         const moduleName = decodeStr(encodedName);
@@ -126,33 +163,72 @@
         moduleStringReplacements[moduleName].push({ options: opts, replacement: replacementFn });
     }
 
-    /**
-     * Register a listener for when a module's exports are available.
-     */
     function registerExportListener(encodedName, callback) {
         const moduleName = decodeStr(encodedName);
         moduleExportListeners[moduleName] = moduleExportListeners[moduleName] || [];
         moduleExportListeners[moduleName].push(callback);
     }
 
-    // ── Core __d Proxy ────────────────────────────────────────────────────────
+    // ── 5. Core __d Proxy with Behavioral Signature Matching ──────────────────
     function processModuleArgs(args) {
         let [name, , factory] = args;
-        if (typeof name !== 'string' || processedModules.includes(name)) return args;
-        processedModules.push(name);
+        if (typeof name !== 'string' || processedModules.has(name)) return args;
+        processedModules.add(name);
 
-        // Apply string replacements
+        const sourceStr = typeof factory === 'function' ? factory.toString() : '';
+
+        // A. Dynamic Read-Receipt Matching (ONLY single-purpose MarkThreadRead modules, NOT WmiMessengerSendPublicApi)
+        const isSinglePurposeReadModule =
+            name !== 'WmiMessengerSendPublicApi' &&
+            (/Mark.*Thread.*Read/i.test(name) || sourceStr.includes('wmiMessengerMarkThreadRead'));
+
+        if (isSinglePurposeReadModule && !moduleExportListeners[name]) {
+            registerExportListener(name, (fnArgs) => {
+                wrapModuleExport(fnArgs, (orig) => wrapFunction(orig, function (...callArgs) {
+                    if (isPrivacyEnabled('DISABLE_READ')) {
+                        const lastArg = callArgs[callArgs.length - 1];
+                        if (lastArg && typeof lastArg.resolve === 'function') {
+                            return lastArg.resolve([]);
+                        }
+                        return Promise.resolve([]);
+                    }
+                    return orig.apply(this, callArgs);
+                }));
+            });
+        }
+
+        // B. Dynamic Typing Indicator Matching
+        const isTypingModule =
+            /SendTypingIndicator/i.test(name) ||
+            sourceStr.includes('sendChatStateFromComposer');
+
+        if (isTypingModule && !moduleExportListeners[name] && !moduleStringReplacements[name]) {
+            registerExportListener(name, (fnArgs) => {
+                wrapModuleExport(fnArgs, (orig) => wrapFunction(orig, function (...callArgs) {
+                    if (isPrivacyEnabled('DISABLE_TYPING')) {
+                        if (typeof callArgs[2] === 'boolean') {
+                            callArgs[2] = false;
+                            return orig.apply(this, callArgs);
+                        }
+                        return Promise.resolve();
+                    }
+                    return orig.apply(this, callArgs);
+                }));
+            });
+        }
+
+        // Apply registered string replacements (used for WmiMessengerSendPublicApi, Relay store & Stories)
         if (moduleStringReplacements[name]) {
             const replacements = moduleStringReplacements[name];
             replacements.sort((a, b) => a.options.order - b.options.order);
             const skipEntry = replacements.find(r => r.options.skipOthers);
             const modifiedSource = skipEntry
-                ? skipEntry.replacement(factory.toString())
-                : replacements.reduce((src, r) => r.replacement(src), factory.toString());
+                ? skipEntry.replacement(sourceStr)
+                : replacements.reduce((src, r) => r.replacement(src), sourceStr);
             args[2] = createFnFromString(modifiedSource);
         }
 
-        // Apply export listeners
+        // Apply registered export listeners
         if (moduleExportListeners[name]) {
             args[2] = new Proxy(args[2], {
                 apply(target, thisArg, fnArgs) {
@@ -200,10 +276,9 @@
     });
 
     // ══════════════════════════════════════════════════════════════════════════
-    // RELAY STORE FINDER - For Ad Detection
+    // RELAY STORE FINDER - For Ad Detection (Preserved for homepage.js)
     // ══════════════════════════════════════════════════════════════════════════
 
-    // Capture Relay store reference when it's created
     registerStringReplacement(
         'relay-runtime/store/RelayPublishQueue',
         (src) => src.replace(
@@ -212,16 +287,6 @@
         )
     );
 
-    /**
-     * Query the Relay store for data by record ID and path.
-     * Path syntax:
-     *   ^ = getLinkedRecord (single)
-     *   ^^ = getLinkedRecords (array)
-     *   {argKey} = lookup args object
-     *   * = return current value
-     * 
-     * Example: storeFinder(id, "^sponsored_data.ad_id") checks for ad presence
-     */
     window.storeFinder = function (id, path, args) {
         const proxy = window.__fb_toolkit_relay_proxy;
         if (!proxy) return undefined;
@@ -229,7 +294,6 @@
         const record = typeof id === 'string' ? proxy.get(id) : id;
         if (record === undefined) return record;
 
-        // Parse path with support for linked records and args
         let parts = path.replace(/\[(\d+)\]/g, '.$1')
             .replace(/\((.*?)\.(.*?)\)/g, '($1_*_*_*_*_$2)')
             .split('.');
@@ -274,15 +338,12 @@
     };
 
     // ══════════════════════════════════════════════════════════════════════════
-    // MODULE PROXY SYSTEM - For Component Interception (Ad Blocking)
+    // MODULE PROXY SYSTEM - For Component Interception (Preserved for homepage.js)
     // ══════════════════════════════════════════════════════════════════════════
 
-    const moduleProxies = {};               // Component proxies storage
-    const moduleProxyListenerBound = {};    // Track listener registration per module
+    const moduleProxies = {};
+    const moduleProxyListenerBound = {};
 
-    /**
-     * Deep get property from object using dot notation
-     */
     function deepGet(obj, path, returnParent = false) {
         const parts = path.split(/\.|\[(\d+)\]/).filter(Boolean);
         let parent, current = obj;
@@ -297,15 +358,11 @@
         return returnParent ? parent : current;
     }
 
-    /**
-     * Register a module for component-level proxy interception.
-     * This allows wrapping React components to filter/modify their output.
-     */
     window.moduleProxyDefine = function (moduleName, options = {}) {
         const defaults = {
             order: 10,
             skipOthers: false,
-            definerPath: '[6].default'  // Where the component lives in module args
+            definerPath: '[6].default'
         };
         const opts = Object.assign({}, defaults, options);
 
@@ -317,7 +374,6 @@
             fallback: undefined
         });
 
-        // Ensure this module is actually intercepted when it loads.
         if (!moduleProxyListenerBound[moduleName]) {
             moduleProxyListenerBound[moduleName] = true;
             registerExportListener(moduleName, (args) => {
@@ -332,7 +388,6 @@
                     return;
                 }
 
-                // Avoid wrapping the same component multiple times.
                 if (originalComponent.__fbToolkitProxyWrapped) {
                     return;
                 }
@@ -383,10 +438,6 @@
         }
     };
 
-    /**
-     * Define the actual component replacement for a proxied module.
-     * The component receives: { payload, SourceCmp, lastCmp, definedArgs, callingArgs }
-     */
     window.defineModule = function (moduleName, component, options = {}) {
         if (!moduleProxies[moduleName]) {
             console.error(`[fb-toolkit] Undefined module proxy for ${moduleName}`);
@@ -401,140 +452,95 @@
 
         proxy.component = component;
         proxy.fallback = options.fallback;
-
     };
 
-    // Register module proxies for ad-related components
     window.moduleProxyDefine('CometFeedUnitErrorBoundary.react');
     window.moduleProxyDefine('CometAdsSideFeedUnitItem.react');
     window.moduleProxyDefine('CometHomeRightRailUnit.react', { definerPath: '[6].default.render' });
 
     // ══════════════════════════════════════════════════════════════════════════
-    // FEATURE HOOKS
+    // EXPLICIT PRIVACY HOOKS
     // ══════════════════════════════════════════════════════════════════════════
 
-    // ── UNSEEN: Block Read Receipts ───────────────────────────────────────────
-
-    // Hook 1: Replace markThreadAsRead with a no-op
+    // 1. WMI Messenger Send Public API (Targeted strictly to "markThreadRead" — never touches sendMessage)
     registerStringReplacement(
-        'lppcfdbg.spg.offtov}topjujojgfEcpKXBN',
-        (src) => src.replace(/markThreadAsRead:function.*?\{/, 'markThreadAsRead:function(){return;')
+        'WmiMessengerSendPublicApi',
+        (src) => src.replace(
+            /async function (\w+)\((\w+),(\w+),(\w+)\)\{await \2\.send\("markThreadRead"/,
+            'async function $1($2,$3,$4){if(window?.fb_toolkit?.unseen?.DISABLE_READ?.enable)return;await $2.send("markThreadRead"'
+        )
     );
 
-    // Hook 2: Intercept LSPlatformMarkThreadRead — return empty resolved promise
-    registerExportListener('3WebfSebfsiUlsbNdjutjnjuqPTM', (args) => {
-        if (args[4]?.exports) {
-            if (args[4].exports.default) {
-                const original = args[4].exports.default;
-                args[4].exports.default = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
-                        return deferred.resolve([]);
+        // 2. Block UI & Stored Procedure Read-Watermark Updates (keeps unread bold even after replying & refreshing)
+    [
+        'LSOptimisticMarkThreadReadV2StoredProcedure',
+        'MWLSMarkThreadAsRead',
+        'LSMarkThreadRead',
+        'LSMarkThreadReadV2'
+    ].forEach((mod) => {
+        registerExportListener(mod, (args) => {
+            wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
+                if (isPrivacyEnabled('DISABLE_READ')) {
+                    const lastArg = fnArgs[fnArgs.length - 1];
+                    if (lastArg && typeof lastArg.resolve === 'function') {
+                        return lastArg.resolve([]);
                     }
-                    return original.apply(original, fnArgs);
-                });
-            } else {
-                const original = args[4].exports;
-                args[4].exports = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
-                        return deferred.resolve([]);
-                    }
-                    return original.apply(original, fnArgs);
-                });
+                    return Promise.resolve();
+                }
+                return original.apply(this, fnArgs);
+            }));
+        });
+    });
+
+    // 2b. Prevent WmiOptimisticMarkThreadRead from updating local PC IndexedDB watermark
+    registerExportListener('WmiOptimisticMarkThreadRead', (args) => {
+        const exp = args[4]?.exports;
+        if (!exp || typeof exp !== 'object') return;
+
+        for (const key of Object.keys(exp)) {
+            if (typeof exp[key] === 'function' && /applyOptimisticMarkRead/i.test(key)) {
+                const origFn = exp[key];
+                try {
+                    exp[key] = wrapFunction(origFn, function (...fnArgs) {
+                        if (isPrivacyEnabled('DISABLE_READ')) {
+                            return Promise.resolve();
+                        }
+                        return origFn.apply(this, fnArgs);
+                    });
+                } catch (e) {
+                    // Ignore non-writable ES module getter exports
+                }
             }
         }
     });
 
-    // Hook 2b: Additional LSPlatformMarkThreadRead variant (Impm)
-    registerExportListener('mqnJ3WebfSebfsiUlsbNdjutjnjuqPTM', (args) => {
-        if (args[4]?.exports) {
-            if (args[4].exports.default) {
-                const original = args[4].exports.default;
-                args[4].exports.default = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
+    // 3. Legacy LSPlatformMarkThreadRead variants
+    ['3WebfSebfsiUlsbNdjutjnjuqPTM', 'mqnJ3WebfSebfsiUlsbNdjutjnjuqPTM', 'cfXmqnJ3WebfSebfsiUlsbNdjutjnjuqPTM'].forEach((mod) => {
+        registerExportListener(mod, (args) => {
+            wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
+                if (isPrivacyEnabled('DISABLE_READ')) {
+                    const deferred = fnArgs[fnArgs.length - 1];
+                    if (deferred && typeof deferred.resolve === 'function') {
                         return deferred.resolve([]);
                     }
-                    return original.apply(original, fnArgs);
-                });
-            } else {
-                const original = args[4].exports;
-                args[4].exports = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
-                        return deferred.resolve([]);
-                    }
-                    return original.apply(original, fnArgs);
-                });
-            }
-        }
+                    return Promise.resolve([]);
+                }
+                return original.apply(this, fnArgs);
+            }));
+        });
     });
 
-    // Hook 2c: Yet another LSPlatformMarkThreadRead variant (WebImpm)
-    registerExportListener('cfXmqnJ3WebfSebfsiUlsbNdjutjnjuqPTM', (args) => {
-        if (args[4]?.exports) {
-            if (args[4].exports.default) {
-                const original = args[4].exports.default;
-                args[4].exports.default = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
-                        return deferred.resolve([]);
-                    }
-                    return original.apply(original, fnArgs);
-                });
-            } else {
-                const original = args[4].exports;
-                args[4].exports = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_READ;
-                    if (settings?.enable) {
-                        const deferred = fnArgs[fnArgs.length - 1];
-                        return deferred.resolve([]);
-                    }
-                    return original.apply(original, fnArgs);
-                });
-            }
-        }
-    });
-
-    // ── UNSEEN: Block Typing Indicator ────────────────────────────────────────
-
-    // Hook 1: Replace sendChatStateFromComposer with "none" to prevent typing signals
-    registerStringReplacement(
-        'lppcfdbg.spg.offtov}fubuThojqzUfsvdfTXBN',
-        (src) => src.replaceAll('sendChatStateFromComposer', 'none')
-    );
-
-    // Hook 2: Intercept the typing indicator sender module
+    // 4. Typing Indicator Sender
     registerExportListener('spubdjeoJhojqzUeofTTM', (args) => {
-        if (args[4]?.exports) {
-            if (args[4].exports.default) {
-                const original = args[4].exports.default;
-                args[4].exports.default = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_TYPING;
-                    // Set the "should send" parameter to false when blocking is enabled
-                    fnArgs[2] = !(settings?.enable);
-                    return original.apply(original, fnArgs);
-                });
-            } else {
-                const original = args[4].exports;
-                args[4].exports = wrapFunction(original, function (...fnArgs) {
-                    const settings = window?.fb_toolkit?.unseen?.DISABLE_TYPING;
-                    fnArgs[2] = !(settings?.enable);
-                    return original.apply(original, fnArgs);
-                });
+        wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
+            if (isPrivacyEnabled('DISABLE_TYPING')) {
+                fnArgs[2] = false;
             }
-        }
+            return original.apply(this, fnArgs);
+        }));
     });
 
-    // ── UNSEEN: Anonymous Story Viewing ───────────────────────────────────────
-
-    // Replace onCardSeen callback with empty function when enabled
+    // 5. Anonymous Story Viewing
     registerStringReplacement(
         'lppcfdbg.spg.offtov}udbfs/sfojbuopDufldvCftofqtvTtfjspuT',
         (src) => src.replace(
@@ -542,5 +548,33 @@
             ',onCardSeen:window?.fb_toolkit?.unseen?.DISABLE_STORIES_SEEN?.enable ? ()=>{} : $1,'
         )
     );
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // NETWORK-LEVEL FALLBACK SHIELD (fetch only — leaves WebSocket untouched)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    const origFetch = window.fetch;
+    window.fetch = function (...args) {
+        const [resource, config] = args;
+        const url = typeof resource === 'string' ? resource : resource?.url || '';
+        const body = typeof config?.body === 'string' ? config.body : '';
+        const combined = url + body;
+
+        if (isPrivacyEnabled('DISABLE_READ') && /markThreadRead|MarkThreadRead|mark_thread_read/i.test(combined)) {
+            return Promise.resolve(new Response(JSON.stringify({ data: {} }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' }
+            }));
+        }
+
+        if (isPrivacyEnabled('DISABLE_TYPING') && /sendChatState|typing_indicator/i.test(combined)) {
+            return Promise.resolve(new Response(JSON.stringify({ data: {} }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' }
+            }));
+        }
+
+        return origFetch.apply(this, args);
+    };
 
 })();

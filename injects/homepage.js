@@ -4959,242 +4959,232 @@
                 existingParticles.remove();
             }
 
-            if (!document.getElementById('fb-toolkit-particles')) {
-                const canvas = document.createElement('canvas');
-                canvas.id = 'fb-toolkit-particles';
-                canvas.dataset.pattern = particlePattern;
-                canvas.dataset.speed = newSpeed;
-                document.body.insertBefore(canvas, document.body.firstChild);
+                        if (!document.getElementById('fb-toolkit-particles')) {
+                if (!document.body) {
+                    setTimeout(applyStyles, 10);
+                } else {
+                    const canvas = document.createElement('canvas');
+                    canvas.id = 'fb-toolkit-particles';
+                    canvas.dataset.pattern = particlePattern;
+                    canvas.dataset.speed = newSpeed;
+                    document.body.insertBefore(canvas, document.body.firstChild);
 
-                const ctx = canvas.getContext('2d');
-                let particles = [];
+                    const ctx = canvas.getContext('2d');
+                    let particles = [];
 
-                function resizeCanvas() {
-                    canvas.width = window.innerWidth;
-                    canvas.height = window.innerHeight;
-                }
-                resizeCanvas();
-                window.addEventListener('resize', resizeCanvas);
+                    function resizeCanvas() {
+                        canvas.width = window.innerWidth;
+                        canvas.height = window.innerHeight;
+                    }
+                    resizeCanvas();
+                    window.addEventListener('resize', resizeCanvas);
 
-                // Pattern-specific particle configs
-                // Speed multiplier from user settings (default 1x)
-                const speedMultiplier = settings.PARTICLE_SPEED?.speed || 1;
+                    const speedMultiplier = settings.PARTICLE_SPEED?.speed || 1;
 
-                const configs = {
-                    bubbles: { count: 40, sizeMin: 3, sizeMax: 12, speed: 0.3 * speedMultiplier, hueMin: 200, hueMax: 260, opacityMin: 0.1, opacityMax: 0.4 },
-                    stars: { count: 120, sizeMin: 0.5, sizeMax: 2.5, speed: 0.05 * speedMultiplier, hueMin: 200, hueMax: 280, opacityMin: 0.1, opacityMax: 0.9 },
-                    snow: { count: 80, sizeMin: 2, sizeMax: 5, speed: 1.2 * speedMultiplier, hueMin: 0, hueMax: 0, opacityMin: 0.4, opacityMax: 0.8 },
-                    rain: { count: 120, sizeMin: 1, sizeMax: 2, lengthMin: 15, lengthMax: 30, speed: 8 * speedMultiplier, hueMin: 200, hueMax: 220, opacityMin: 0.3, opacityMax: 0.6 },
-                    fireflies: { count: 30, sizeMin: 2, sizeMax: 4, speed: 0.5 * speedMultiplier, hueMin: 50, hueMax: 70, opacityMin: 0.2, opacityMax: 0.8 }
-                };
-                const config = configs[particlePattern] || configs.bubbles;
+                    const configs = {
+                        bubbles: { count: 40, sizeMin: 3, sizeMax: 12, speed: 0.3 * speedMultiplier, hueMin: 200, hueMax: 260, opacityMin: 0.1, opacityMax: 0.4 },
+                        stars: { count: 120, sizeMin: 0.5, sizeMax: 2.5, speed: 0.05 * speedMultiplier, hueMin: 200, hueMax: 280, opacityMin: 0.1, opacityMax: 0.9 },
+                        snow: { count: 80, sizeMin: 2, sizeMax: 5, speed: 1.2 * speedMultiplier, hueMin: 0, hueMax: 0, opacityMin: 0.4, opacityMax: 0.8 },
+                        rain: { count: 120, sizeMin: 1, sizeMax: 2, lengthMin: 15, lengthMax: 30, speed: 8 * speedMultiplier, hueMin: 200, hueMax: 220, opacityMin: 0.3, opacityMax: 0.6 },
+                        fireflies: { count: 30, sizeMin: 2, sizeMax: 4, speed: 0.5 * speedMultiplier, hueMin: 50, hueMax: 70, opacityMin: 0.2, opacityMax: 0.8 }
+                    };
+                    const config = configs[particlePattern] || configs.bubbles;
 
-                class Particle {
-                    constructor() { this.reset(true); }
-                    reset(initial) {
-                        this.size = Math.random() * (config.sizeMax - config.sizeMin) + config.sizeMin;
-                        this.opacity = Math.random() * (config.opacityMax - config.opacityMin) + config.opacityMin;
-                        this.hue = Math.random() * (config.hueMax - config.hueMin) + config.hueMin;
+                    class Particle {
+                        constructor() { this.reset(true); }
+                        reset(initial) {
+                            this.size = Math.random() * (config.sizeMax - config.sizeMin) + config.sizeMin;
+                            this.opacity = Math.random() * (config.opacityMax - config.opacityMin) + config.opacityMin;
+                            this.hue = Math.random() * (config.hueMax - config.hueMin) + config.hueMin;
 
-                        if (particlePattern === 'stars') {
-                            this.x = Math.random() * canvas.width;
-                            this.y = Math.random() * canvas.height;
-                            // Very subtle drift for stars
-                            this.speedX = (Math.random() - 0.5) * config.speed;
-                            this.speedY = (Math.random() - 0.5) * config.speed;
-                            // Twinkle params
-                            this.pulseSpeed = Math.random() * 0.05 + 0.005;
-                            this.pulsePhase = Math.random() * Math.PI * 2;
-                        } else if (particlePattern === 'snow') {
-                            this.x = Math.random() * canvas.width;
-                            this.y = initial ? Math.random() * canvas.height : -this.size;
-                            this.speedX = (Math.random() - 0.5) * config.speed * 0.5;
-                            this.speedY = Math.random() * config.speed + 0.5;
-                        } else if (particlePattern === 'rain') {
-                            this.x = Math.random() * canvas.width;
-                            this.y = initial ? Math.random() * canvas.height : -config.lengthMax;
-                            this.length = Math.random() * (config.lengthMax - config.lengthMin) + config.lengthMin;
-                            this.speedX = (Math.random() - 0.3) * 1.5; // Slight wind drift
-                            this.speedY = Math.random() * config.speed * 0.5 + config.speed;
-                        } else if (particlePattern === 'fireflies') {
-                            this.x = Math.random() * canvas.width;
-                            this.y = Math.random() * canvas.height;
-                            this.speedX = (Math.random() - 0.5) * config.speed;
-                            this.speedY = (Math.random() - 0.5) * config.speed;
-                            this.pulseSpeed = Math.random() * 0.02 + 0.01;
-                            this.pulsePhase = Math.random() * Math.PI * 2;
-                        } else {
-                            this.x = Math.random() * canvas.width;
-                            this.y = Math.random() * canvas.height;
-                            this.speedX = (Math.random() - 0.5) * config.speed;
-                            this.speedY = (Math.random() - 0.5) * config.speed;
+                            if (particlePattern === 'stars') {
+                                this.x = Math.random() * canvas.width;
+                                this.y = Math.random() * canvas.height;
+                                this.speedX = (Math.random() - 0.5) * config.speed;
+                                this.speedY = (Math.random() - 0.5) * config.speed;
+                                this.pulseSpeed = Math.random() * 0.05 + 0.005;
+                                this.pulsePhase = Math.random() * Math.PI * 2;
+                            } else if (particlePattern === 'snow') {
+                                this.x = Math.random() * canvas.width;
+                                this.y = initial ? Math.random() * canvas.height : -this.size;
+                                this.speedX = (Math.random() - 0.5) * config.speed * 0.5;
+                                this.speedY = Math.random() * config.speed + 0.5;
+                            } else if (particlePattern === 'rain') {
+                                this.x = Math.random() * canvas.width;
+                                this.y = initial ? Math.random() * canvas.height : -config.lengthMax;
+                                this.length = Math.random() * (config.lengthMax - config.lengthMin) + config.lengthMin;
+                                this.speedX = (Math.random() - 0.3) * 1.5;
+                                this.speedY = Math.random() * config.speed * 0.5 + config.speed;
+                            } else if (particlePattern === 'fireflies') {
+                                this.x = Math.random() * canvas.width;
+                                this.y = Math.random() * canvas.height;
+                                this.speedX = (Math.random() - 0.5) * config.speed;
+                                this.speedY = (Math.random() - 0.5) * config.speed;
+                                this.pulseSpeed = Math.random() * 0.02 + 0.01;
+                                this.pulsePhase = Math.random() * Math.PI * 2;
+                            } else {
+                                this.x = Math.random() * canvas.width;
+                                this.y = Math.random() * canvas.height;
+                                this.speedX = (Math.random() - 0.5) * config.speed;
+                                this.speedY = (Math.random() - 0.5) * config.speed;
+                            }
                         }
-                    }
-                    update() {
-                        this.x += this.speedX;
-                        this.y += this.speedY;
-
-                        if (particlePattern === 'stars') {
-                            // Wrap around for stars
-                            if (this.x < -10) this.x = canvas.width + 10;
-                            if (this.x > canvas.width + 10) this.x = -10;
-                            if (this.y < -10) this.y = canvas.height + 10;
-                            if (this.y > canvas.height + 10) this.y = -10;
-
-                            // Twinkle effect
-                            this.pulsePhase += this.pulseSpeed;
-                            this.opacity = (Math.sin(this.pulsePhase) + 1) / 2 * (config.opacityMax - config.opacityMin) + config.opacityMin;
-                        } else if (particlePattern === 'snow') {
-                            if (this.y > canvas.height + this.size) this.reset(false);
-                            if (this.x < -this.size) this.x = canvas.width + this.size;
-                            if (this.x > canvas.width + this.size) this.x = -this.size;
-                        } else if (particlePattern === 'rain') {
-                            if (this.y > canvas.height + this.length) this.reset(false);
-                            if (this.x < -10) this.x = canvas.width + 10;
-                            if (this.x > canvas.width + 10) this.x = -10;
-                        } else if (particlePattern === 'fireflies') {
-                            this.pulsePhase += this.pulseSpeed;
-                            this.opacity = (Math.sin(this.pulsePhase) + 1) / 2 * (config.opacityMax - config.opacityMin) + config.opacityMin;
-                            if (this.x < 0 || this.x > canvas.width) this.speedX *= -1;
-                            if (this.y < 0 || this.y > canvas.height) this.speedY *= -1;
-                        } else {
-                            if (this.x < 0 || this.x > canvas.width) this.speedX *= -1;
-                            if (this.y < 0 || this.y > canvas.height) this.speedY *= -1;
-                        }
-                    }
-                    draw() {
-                        ctx.beginPath();
-                        if (particlePattern === 'stars') {
-                            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                            // Subtle glow for stars
-                            ctx.shadowBlur = this.size * 2;
-                            ctx.shadowColor = 'rgba(255, 255, 255, 0.8)';
-                            ctx.fillStyle = 'hsla(' + this.hue + ', 60%, 90%, ' + this.opacity + ')';
-                            ctx.fill();
-                            ctx.shadowBlur = 0;
-                        } else if (particlePattern === 'snow') {
-                            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                            ctx.fillStyle = 'rgba(255, 255, 255, ' + this.opacity + ')';
-                            ctx.fill();
-                        } else if (particlePattern === 'rain') {
-                            // Draw rain as elongated streaks
-                            ctx.moveTo(this.x, this.y);
-                            ctx.lineTo(this.x + this.speedX * 0.5, this.y + this.length);
-                            ctx.strokeStyle = 'hsla(' + this.hue + ', 40%, 70%, ' + this.opacity + ')';
-                            ctx.lineWidth = this.size;
-                            ctx.lineCap = 'round';
-                            ctx.stroke();
-                        } else if (particlePattern === 'fireflies') {
-                            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                            const glow = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.size * 3);
-                            glow.addColorStop(0, 'hsla(' + this.hue + ', 100%, 70%, ' + this.opacity + ')');
-                            glow.addColorStop(1, 'hsla(' + this.hue + ', 100%, 50%, 0)');
-                            ctx.fillStyle = glow;
-                            ctx.arc(this.x, this.y, this.size * 3, 0, Math.PI * 2);
-                            ctx.fill();
-                        } else {
-                            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                            ctx.fillStyle = 'hsla(' + this.hue + ', 70%, 60%, ' + this.opacity + ')';
-                            ctx.fill();
-                        }
-                    }
-                }
-
-                // Shooting Star Class
-                class ShootingStar {
-                    constructor() {
-                        this.reset();
-                        this.waitTime = new Date().getTime() + Math.random() * 2000;
-                    }
-                    reset() {
-                        this.x = Math.random() * canvas.width * 1.5 - canvas.width * 0.25;
-                        this.y = Math.random() * (canvas.height * 0.3); // Top 30%
-                        this.len = Math.random() * 100 + 50;
-                        this.speed = Math.random() * 15 + 10;
-                        this.size = Math.random() * 2 + 0.5;
-                        this.active = false;
-
-                        // Angle: always shooting down/diagonal left or right
-                        const dir = Math.random() > 0.5 ? 1 : -1;
-                        const angle = Math.PI / 2 + (Math.PI / 4) * dir + (Math.random() - 0.5) * 0.5;
-
-                        // Force mostly left-to-right or right-to-left downward
-                        this.speedX = Math.cos(angle) * this.speed;
-                        this.speedY = Math.abs(Math.sin(angle) * this.speed); // Always down
-                    }
-                    update() {
-                        if (this.active) {
+                        update() {
                             this.x += this.speedX;
                             this.y += this.speedY;
-                            if (this.x < -this.len || this.x > canvas.width + this.len || this.y > canvas.height + this.len) {
-                                this.active = false;
-                                this.waitTime = new Date().getTime() + Math.random() * 5000 + 3000; // Wait 3-8s
+
+                            if (particlePattern === 'stars') {
+                                if (this.x < -10) this.x = canvas.width + 10;
+                                if (this.x > canvas.width + 10) this.x = -10;
+                                if (this.y < -10) this.y = canvas.height + 10;
+                                if (this.y > canvas.height + 10) this.y = -10;
+
+                                this.pulsePhase += this.pulseSpeed;
+                                this.opacity = (Math.sin(this.pulsePhase) + 1) / 2 * (config.opacityMax - config.opacityMin) + config.opacityMin;
+                            } else if (particlePattern === 'snow') {
+                                if (this.y > canvas.height + this.size) this.reset(false);
+                                if (this.x < -this.size) this.x = canvas.width + this.size;
+                                if (this.x > canvas.width + this.size) this.x = -this.size;
+                            } else if (particlePattern === 'rain') {
+                                if (this.y > canvas.height + this.length) this.reset(false);
+                                if (this.x < -10) this.x = canvas.width + 10;
+                                if (this.x > canvas.width + 10) this.x = -10;
+                            } else if (particlePattern === 'fireflies') {
+                                this.pulsePhase += this.pulseSpeed;
+                                this.opacity = (Math.sin(this.pulsePhase) + 1) / 2 * (config.opacityMax - config.opacityMin) + config.opacityMin;
+                                if (this.x < 0 || this.x > canvas.width) this.speedX *= -1;
+                                if (this.y < 0 || this.y > canvas.height) this.speedY *= -1;
+                            } else {
+                                if (this.x < 0 || this.x > canvas.width) this.speedX *= -1;
+                                if (this.y < 0 || this.y > canvas.height) this.speedY *= -1;
                             }
-                        } else {
-                            if (this.waitTime < new Date().getTime()) {
-                                this.reset();
-                                this.active = true;
-                                this.x = Math.random() * canvas.width;
-                                this.y = Math.random() * (canvas.height * 0.4) - 50;
+                        }
+                        draw() {
+                            ctx.beginPath();
+                            if (particlePattern === 'stars') {
+                                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                                ctx.shadowBlur = this.size * 2;
+                                ctx.shadowColor = 'rgba(255, 255, 255, 0.8)';
+                                ctx.fillStyle = 'hsla(' + this.hue + ', 60%, 90%, ' + this.opacity + ')';
+                                ctx.fill();
+                                ctx.shadowBlur = 0;
+                            } else if (particlePattern === 'snow') {
+                                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                                ctx.fillStyle = 'rgba(255, 255, 255, ' + this.opacity + ')';
+                                ctx.fill();
+                            } else if (particlePattern === 'rain') {
+                                ctx.moveTo(this.x, this.y);
+                                ctx.lineTo(this.x + this.speedX * 0.5, this.y + this.length);
+                                ctx.strokeStyle = 'hsla(' + this.hue + ', 40%, 70%, ' + this.opacity + ')';
+                                ctx.lineWidth = this.size;
+                                ctx.lineCap = 'round';
+                                ctx.stroke();
+                            } else if (particlePattern === 'fireflies') {
+                                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                                const glow = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.size * 3);
+                                glow.addColorStop(0, 'hsla(' + this.hue + ', 100%, 70%, ' + this.opacity + ')');
+                                glow.addColorStop(1, 'hsla(' + this.hue + ', 100%, 50%, 0)');
+                                ctx.fillStyle = glow;
+                                ctx.arc(this.x, this.y, this.size * 3, 0, Math.PI * 2);
+                                ctx.fill();
+                            } else {
+                                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                                ctx.fillStyle = 'hsla(' + this.hue + ', 70%, 60%, ' + this.opacity + ')';
+                                ctx.fill();
                             }
                         }
                     }
-                    draw() {
-                        if (this.active) {
-                            ctx.save();
-                            ctx.translate(this.x, this.y);
-                            ctx.rotate(Math.atan2(this.speedY, this.speedX));
 
-                            // Head
-                            ctx.beginPath();
-                            ctx.arc(0, 0, this.size, 0, Math.PI * 2);
-                            ctx.fillStyle = 'white';
-                            ctx.shadowColor = 'white';
-                            ctx.shadowBlur = 10;
-                            ctx.fill();
+                    class ShootingStar {
+                        constructor() {
+                            this.reset();
+                            this.waitTime = new Date().getTime() + Math.random() * 2000;
+                        }
+                        reset() {
+                            this.x = Math.random() * canvas.width * 1.5 - canvas.width * 0.25;
+                            this.y = Math.random() * (canvas.height * 0.3);
+                            this.len = Math.random() * 100 + 50;
+                            this.speed = Math.random() * 15 + 10;
+                            this.size = Math.random() * 2 + 0.5;
+                            this.active = false;
 
-                            // Trail
-                            const grad = ctx.createLinearGradient(0, 0, -this.len, 0);
-                            grad.addColorStop(0, "rgba(255,255,255,0.8)");
-                            grad.addColorStop(1, "rgba(255,255,255,0)");
+                            const dir = Math.random() > 0.5 ? 1 : -1;
+                            const angle = Math.PI / 2 + (Math.PI / 4) * dir + (Math.random() - 0.5) * 0.5;
 
-                            ctx.beginPath();
-                            ctx.moveTo(0, 0);
-                            ctx.lineTo(-this.len, 0);
-                            ctx.strokeStyle = grad;
-                            ctx.lineWidth = this.size;
-                            ctx.lineCap = 'round';
-                            ctx.stroke();
+                            this.speedX = Math.cos(angle) * this.speed;
+                            this.speedY = Math.abs(Math.sin(angle) * this.speed);
+                        }
+                        update() {
+                            if (this.active) {
+                                this.x += this.speedX;
+                                this.y += this.speedY;
+                                if (this.x < -this.len || this.x > canvas.width + this.len || this.y > canvas.height + this.len) {
+                                    this.active = false;
+                                    this.waitTime = new Date().getTime() + Math.random() * 5000 + 3000;
+                                }
+                            } else {
+                                if (this.waitTime < new Date().getTime()) {
+                                    this.reset();
+                                    this.active = true;
+                                    this.x = Math.random() * canvas.width;
+                                    this.y = Math.random() * (canvas.height * 0.4) - 50;
+                                }
+                            }
+                        }
+                        draw() {
+                            if (this.active) {
+                                ctx.save();
+                                ctx.translate(this.x, this.y);
+                                ctx.rotate(Math.atan2(this.speedY, this.speedX));
 
-                            ctx.restore();
+                                ctx.beginPath();
+                                ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+                                ctx.fillStyle = 'white';
+                                ctx.shadowColor = 'white';
+                                ctx.shadowBlur = 10;
+                                ctx.fill();
+
+                                const grad = ctx.createLinearGradient(0, 0, -this.len, 0);
+                                grad.addColorStop(0, "rgba(255,255,255,0.8)");
+                                grad.addColorStop(1, "rgba(255,255,255,0)");
+
+                                ctx.beginPath();
+                                ctx.moveTo(0, 0);
+                                ctx.lineTo(-this.len, 0);
+                                ctx.strokeStyle = grad;
+                                ctx.lineWidth = this.size;
+                                ctx.lineCap = 'round';
+                                ctx.stroke();
+
+                                ctx.restore();
+                            }
                         }
                     }
-                }
 
-                for (let i = 0; i < config.count; i++) {
-                    particles.push(new Particle());
-                }
+                    for (let i = 0; i < config.count; i++) {
+                        particles.push(new Particle());
+                    }
 
-                let shootingStars = [];
-                if (particlePattern === 'stars') {
-                    // Add 2 shooting star controllers
-                    shootingStars.push(new ShootingStar());
-                    shootingStars.push(new ShootingStar());
-                }
-
-                function animateParticles() {
-                    if (!document.getElementById('fb-toolkit-particles')) return;
-                    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-                    particles.forEach(function (p) { p.update(); p.draw(); });
-
+                    let shootingStars = [];
                     if (particlePattern === 'stars') {
-                        shootingStars.forEach(function (s) { s.update(); s.draw(); });
+                        shootingStars.push(new ShootingStar());
+                        shootingStars.push(new ShootingStar());
                     }
 
-                    requestAnimationFrame(animateParticles);
+                    function animateParticles() {
+                        if (!document.getElementById('fb-toolkit-particles')) return;
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                        particles.forEach(function (p) { p.update(); p.draw(); });
+
+                        if (particlePattern === 'stars') {
+                            shootingStars.forEach(function (s) { s.update(); s.draw(); });
+                        }
+
+                        requestAnimationFrame(animateParticles);
+                    }
+                    animateParticles();
                 }
-                animateParticles();
             }
         } else if (existingParticles || onMarketplacePage) {
             // Remove particles if pattern is 'none' or we're on marketplace
@@ -7427,6 +7417,7 @@
         }
 
         if (!panel) {
+			if (!document.body) return;
             // Create the panel
             const el = document.createElement('div');
             el.id = AUTOSCROLL_PANEL_ID;
