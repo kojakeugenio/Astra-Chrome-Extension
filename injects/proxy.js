@@ -1,8 +1,8 @@
 /**
  * FB Toolkit — Proxy Injection Script (Upgraded)
  * Injected into the MAIN world at document_start.
- * Uses synchronous settings hydration, export wrapping, behavioral signature
- * matching, and network-level fallbacks for resilient privacy protection.
+ * Uses synchronous settings hydration, export wrapping, targeted WMI/LS hooks,
+ * behavioral signature matching, and fetch fallbacks for resilient privacy protection.
  */
 (function () {
     'use strict';
@@ -177,18 +177,14 @@
 
         const sourceStr = typeof factory === 'function' ? factory.toString() : '';
 
-        // A. Dynamic Read-Receipt Matching (by module name OR behavioral signature)
-        const isReadReceiptModule =
-            /Mark.*Thread.*Read/i.test(name) ||
-            sourceStr.includes('"markThreadRead"') ||
-            sourceStr.includes('wmiMessengerMarkThreadRead');
+        // A. Dynamic Read-Receipt Matching (ONLY single-purpose MarkThreadRead modules, NOT WmiMessengerSendPublicApi)
+        const isSinglePurposeReadModule =
+            name !== 'WmiMessengerSendPublicApi' &&
+            (/Mark.*Thread.*Read/i.test(name) || sourceStr.includes('wmiMessengerMarkThreadRead'));
 
-        if (isReadReceiptModule && !moduleExportListeners[name]) {
+        if (isSinglePurposeReadModule && !moduleExportListeners[name]) {
             registerExportListener(name, (fnArgs) => {
-                const exp = fnArgs[4]?.exports;
-                if (!exp) return;
-
-                const makeReadBlocker = (orig) => wrapFunction(orig, function (...callArgs) {
+                wrapModuleExport(fnArgs, (orig) => wrapFunction(orig, function (...callArgs) {
                     if (isPrivacyEnabled('DISABLE_READ')) {
                         const lastArg = callArgs[callArgs.length - 1];
                         if (lastArg && typeof lastArg.resolve === 'function') {
@@ -197,20 +193,7 @@
                         return Promise.resolve([]);
                     }
                     return orig.apply(this, callArgs);
-                });
-
-                if (typeof exp.default === 'function') {
-                    exp.default = makeReadBlocker(exp.default);
-                } else if (typeof exp === 'function') {
-                    fnArgs[4].exports = makeReadBlocker(exp);
-                } else if (typeof exp === 'object') {
-                    // Wrap named exports (e.g., WmiMessengerSendPublicApi methods)
-                    for (const key of Object.keys(exp)) {
-                        if (typeof exp[key] === 'function' && /mark.*read/i.test(key)) {
-                            exp[key] = makeReadBlocker(exp[key]);
-                        }
-                    }
-                }
+                }));
             });
         }
 
@@ -221,10 +204,7 @@
 
         if (isTypingModule && !moduleExportListeners[name] && !moduleStringReplacements[name]) {
             registerExportListener(name, (fnArgs) => {
-                const exp = fnArgs[4]?.exports;
-                if (!exp) return;
-
-                const makeTypingBlocker = (orig) => wrapFunction(orig, function (...callArgs) {
+                wrapModuleExport(fnArgs, (orig) => wrapFunction(orig, function (...callArgs) {
                     if (isPrivacyEnabled('DISABLE_TYPING')) {
                         if (typeof callArgs[2] === 'boolean') {
                             callArgs[2] = false;
@@ -233,23 +213,11 @@
                         return Promise.resolve();
                     }
                     return orig.apply(this, callArgs);
-                });
-
-                if (typeof exp.default === 'function') {
-                    exp.default = makeTypingBlocker(exp.default);
-                } else if (typeof exp === 'function') {
-                    fnArgs[4].exports = makeTypingBlocker(exp);
-                } else if (typeof exp === 'object') {
-                    for (const key of Object.keys(exp)) {
-                        if (typeof exp[key] === 'function' && /typing|chatState/i.test(key)) {
-                            exp[key] = makeTypingBlocker(exp[key]);
-                        }
-                    }
-                }
+                }));
             });
         }
 
-        // Apply registered string replacements (used for Relay store capture & Stories)
+        // Apply registered string replacements (used for WmiMessengerSendPublicApi, Relay store & Stories)
         if (moduleStringReplacements[name]) {
             const replacements = moduleStringReplacements[name];
             replacements.sort((a, b) => a.options.order - b.options.order);
@@ -491,27 +459,62 @@
     window.moduleProxyDefine('CometHomeRightRailUnit.react', { definerPath: '[6].default.render' });
 
     // ══════════════════════════════════════════════════════════════════════════
-    // EXPLICIT PRIVACY HOOKS (Export-Wrapped + Legacy Fallbacks)
+    // EXPLICIT PRIVACY HOOKS
     // ══════════════════════════════════════════════════════════════════════════
 
-    // 1. WMI Messenger Send Public API (Wraps named read-receipt methods cleanly)
-    registerExportListener('WmiMessengerSendPublicApi', (args) => {
+    // 1. WMI Messenger Send Public API (Targeted strictly to "markThreadRead" — never touches sendMessage)
+    registerStringReplacement(
+        'WmiMessengerSendPublicApi',
+        (src) => src.replace(
+            /async function (\w+)\((\w+),(\w+),(\w+)\)\{await \2\.send\("markThreadRead"/,
+            'async function $1($2,$3,$4){if(window?.fb_toolkit?.unseen?.DISABLE_READ?.enable)return;await $2.send("markThreadRead"'
+        )
+    );
+
+        // 2. Block UI & Stored Procedure Read-Watermark Updates (keeps unread bold even after replying & refreshing)
+    [
+        'LSOptimisticMarkThreadReadV2StoredProcedure',
+        'MWLSMarkThreadAsRead',
+        'LSMarkThreadRead',
+        'LSMarkThreadReadV2'
+    ].forEach((mod) => {
+        registerExportListener(mod, (args) => {
+            wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
+                if (isPrivacyEnabled('DISABLE_READ')) {
+                    const lastArg = fnArgs[fnArgs.length - 1];
+                    if (lastArg && typeof lastArg.resolve === 'function') {
+                        return lastArg.resolve([]);
+                    }
+                    return Promise.resolve();
+                }
+                return original.apply(this, fnArgs);
+            }));
+        });
+    });
+
+    // 2b. Prevent WmiOptimisticMarkThreadRead from updating local PC IndexedDB watermark
+    registerExportListener('WmiOptimisticMarkThreadRead', (args) => {
         const exp = args[4]?.exports;
         if (!exp || typeof exp !== 'object') return;
 
         for (const key of Object.keys(exp)) {
-            if (typeof exp[key] === 'function' && /markThreadRead/i.test(key)) {
-                exp[key] = wrapFunction(exp[key], async function (...fnArgs) {
-                    if (isPrivacyEnabled('DISABLE_READ')) {
-                        return;
-                    }
-                    return exp[key].apply(this, fnArgs);
-                });
+            if (typeof exp[key] === 'function' && /applyOptimisticMarkRead/i.test(key)) {
+                const origFn = exp[key];
+                try {
+                    exp[key] = wrapFunction(origFn, function (...fnArgs) {
+                        if (isPrivacyEnabled('DISABLE_READ')) {
+                            return Promise.resolve();
+                        }
+                        return origFn.apply(this, fnArgs);
+                    });
+                } catch (e) {
+                    // Ignore non-writable ES module getter exports
+                }
             }
         }
     });
 
-    // 2. Legacy LSPlatformMarkThreadRead variants
+    // 3. Legacy LSPlatformMarkThreadRead variants
     ['3WebfSebfsiUlsbNdjutjnjuqPTM', 'mqnJ3WebfSebfsiUlsbNdjutjnjuqPTM', 'cfXmqnJ3WebfSebfsiUlsbNdjutjnjuqPTM'].forEach((mod) => {
         registerExportListener(mod, (args) => {
             wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
@@ -527,7 +530,7 @@
         });
     });
 
-    // 3. Typing Indicator Sender
+    // 4. Typing Indicator Sender
     registerExportListener('spubdjeoJhojqzUeofTTM', (args) => {
         wrapModuleExport(args, (original) => wrapFunction(original, function (...fnArgs) {
             if (isPrivacyEnabled('DISABLE_TYPING')) {
@@ -537,7 +540,7 @@
         }));
     });
 
-    // 4. Anonymous Story Viewing
+    // 5. Anonymous Story Viewing
     registerStringReplacement(
         'lppcfdbg.spg.offtov}udbfs/sfojbuopDufldvCftofqtvTtfjspuT',
         (src) => src.replace(
@@ -547,7 +550,7 @@
     );
 
     // ══════════════════════════════════════════════════════════════════════════
-    // NETWORK-LEVEL FALLBACK SHIELD (fetch + WebSocket)
+    // NETWORK-LEVEL FALLBACK SHIELD (fetch only — leaves WebSocket untouched)
     // ══════════════════════════════════════════════════════════════════════════
 
     const origFetch = window.fetch;
@@ -572,31 +575,6 @@
         }
 
         return origFetch.apply(this, args);
-    };
-
-    const origWSSend = WebSocket.prototype.send;
-    const textDecoder = new TextDecoder();
-    WebSocket.prototype.send = function (data) {
-        try {
-            let payload = '';
-            if (typeof data === 'string') {
-                payload = data;
-            } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-                payload = textDecoder.decode(data);
-            }
-
-            if (payload) {
-                if (isPrivacyEnabled('DISABLE_READ') && /markThreadRead|mark_thread_read/i.test(payload)) {
-                    return;
-                }
-                if (isPrivacyEnabled('DISABLE_TYPING') && /sendChatStateFromComposer|typing_indicator/i.test(payload)) {
-                    return;
-                }
-            }
-        } catch (e) {
-            // Fall through and send normally if inspection fails
-        }
-        return origWSSend.apply(this, arguments);
     };
 
 })();
